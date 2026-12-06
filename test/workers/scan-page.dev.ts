@@ -95,4 +95,31 @@ describe("unpaid scan_page in wrangler workerd", () => {
     expect(llmsText).toContain("# A11y Probe");
     expect(llmsText).toContain("https://a11y.aiagentpay.cloud/mcp");
   }, 60_000);
+
+  it("serves the OpenAPI document and the agent card from the worker", async () => {
+    const spec = await worker.fetch("https://a11y-probe.example/openapi.json");
+    const specText = await spec.text();
+    expect(spec.status, specText).toBe(200);
+    expect(spec.headers.get("content-type") ?? "").toMatch(/application\/json/);
+    const specBody = JSON.parse(specText) as { openapi?: string; paths?: Record<string, unknown> };
+    expect(specBody.openapi).toBe("3.1.0");
+    expect(specBody.paths?.["/api/v1/scan/page"]).toBeTruthy();
+
+    const alias = await worker.fetch("https://a11y-probe.example/.well-known/openapi.json");
+    expect(alias.status).toBe(200);
+    expect(alias.headers.get("content-type") ?? "").toMatch(/application\/json/);
+
+    const card = await worker.fetch("https://a11y-probe.example/.well-known/agent.json");
+    const cardText = await card.text();
+    expect(card.status, cardText).toBe(200);
+    expect(card.headers.get("content-type") ?? "").toMatch(/application\/json/);
+    const cardBody = JSON.parse(cardText) as { name?: string; documentationUrl?: string; supportedInterfaces?: Array<{ url?: string }> };
+    expect(cardBody.name).toBe("A11y Probe");
+    expect(cardBody.documentationUrl).toMatch(/^https?:\/\/a11y-probe\.example\/openapi\.json$/);
+    expect(cardBody.supportedInterfaces?.[0]?.url).toMatch(/^https?:\/\/a11y-probe\.example\/mcp$/);
+
+    const current = await worker.fetch("https://a11y-probe.example/.well-known/agent-card.json");
+    expect(current.status).toBe(200);
+    expect(await current.json()).toEqual(JSON.parse(cardText));
+  }, 60_000);
 });

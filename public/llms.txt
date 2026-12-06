@@ -13,6 +13,11 @@ The service is at https://a11y.aiagentpay.cloud. The MCP endpoint is https://a11
 - [check_contrast](https://a11y.aiagentpay.cloud/api/v1/check/contrast): 0.01 USD. Color contrast check (WCAG 2.2 AA/AAA) for up to 50 color pairs. No page is fetched.
 - [check_links_meta](https://a11y.aiagentpay.cloud/api/v1/check/links-meta): 0.05 USD. Broken links and meta tags for one public page, up to 50 links on that page.
 
+## Discovery
+
+- [OpenAPI](https://a11y.aiagentpay.cloud/openapi.json): OpenAPI 3.1 description of the REST routes. The same document is at https://a11y.aiagentpay.cloud/.well-known/openapi.json.
+- [Agent card](https://a11y.aiagentpay.cloud/.well-known/agent.json): A2A agent card. The current A2A well-known path is https://a11y.aiagentpay.cloud/.well-known/agent-card.json and serves the same document.
+
 ## Repository
 
 - [README](https://github.com/MartinSwiss/a11y-probe-mcp): Source, prices, and deploy notes.

@@ -58,7 +58,7 @@ npx wrangler secret put CDP_API_KEY_SECRET --env production
 npx wrangler deploy --env=""
 ```
 
-`--env=""` is the top-level testnet config. A bare `wrangler deploy` warns when named environments exist. This command uploads the Worker and the `public/` assets (home page, 404 page, and `/legal`), because `assets.directory` is set. `/mcp` and `/api/*` still run the Worker first. The top-level config does not declare `a11y.aiagentpay.cloud` and does not set `workers_dev`, so testnet stays on the `workers.dev` hostname this command prints. The custom domain belongs to `env.production` only.
+`--env=""` is the top-level testnet config. A bare `wrangler deploy` warns when named environments exist. This command uploads the Worker and the `public/` assets (home page, 404 page, and `/legal`), because `assets.directory` is set. `/mcp`, `/api/*`, `/openapi.json`, and the `/.well-known/` discovery documents still run the Worker first. The top-level config does not declare `a11y.aiagentpay.cloud` and does not set `workers_dev`, so testnet stays on the `workers.dev` hostname this command prints. The custom domain belongs to `env.production` only.
 
 Then set `ORIGIN` to that `workers.dev` URL:
 

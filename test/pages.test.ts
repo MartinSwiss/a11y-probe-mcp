@@ -20,6 +20,10 @@ describe("public pages", () => {
     expect(html).toContain("10 paid calls");
     expect(html).toContain("50 pages");
     expect(html).toContain("https://a11y.aiagentpay.cloud/mcp");
+    expect(html).toContain('rel="service-desc" href="/openapi.json"');
+    expect(html).toContain('rel="describedby" href="/.well-known/agent.json"');
+    expect(html).toContain('href="/.well-known/openapi.json"');
+    expect(html).toContain('href="/.well-known/agent-card.json"');
     expect(html).toContain('lang="en"');
     expect(html.toLowerCase()).not.toContain("axe");
   });

@@ -1,11 +1,14 @@
 import { createMcpHandler } from "agents/mcp/server";
 import { checkContrast } from "./check/contrast";
 import { checkLinksMeta } from "./check/links";
-import { LIMITS, getPricing, PRICES_USD, userAgent } from "./config";
+import { buildAgentCard } from "./agent-card";
+import { LIMITS, getPricing, PRICES_USD, PRODUCT, userAgent } from "./config";
+import { DISCOVERY_LINK } from "./discovery";
 import { hashDomain } from "./domain";
 import { commitPages, clientKey, kvCapStore, bindingLimiter } from "./limits";
 import { logPayment } from "./log";
 import { createMcpServer } from "./mcp";
+import { buildOpenApiDocument } from "./openapi";
 import { bazaarForHttp, bazaarForTool, contrastDescription, linksDescription, pageDescription, reportDescription, siteDescription } from "./payments/bazaar";
 import { charge } from "./payments/gate";
 import { PayToError, assertPayTo, payToAddress } from "./payments/facilitator";
@@ -54,6 +57,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, options:
   if (url.pathname === "/api/v1/pricing" && request.method === "GET") {
     return json(getPricing({ infoUrl: env.INFO_URL, globalDailyPageCap: numberCap(env) }), 200);
   }
+  if (request.method === "GET" && (url.pathname === "/openapi.json" || url.pathname === "/.well-known/openapi.json")) {
+    return json(buildOpenApiDocument({ origin: url.origin, network: env.X402_NETWORK }), 200);
+  }
+  if (request.method === "GET" && (url.pathname === "/.well-known/agent.json" || url.pathname === "/.well-known/agent-card.json")) {
+    return json(buildAgentCard({ origin: url.origin, network: env.X402_NETWORK }), 200);
+  }
   if (url.pathname === "/api/v1/check/contrast" && request.method === "POST") {
     return handleHttp(request, env, options, "check_contrast");
   }
@@ -70,7 +79,18 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, options:
     return handleHttp(request, env, options, "report");
   }
   if (url.pathname === "/") {
-    return json({ name: "a11y-probe-mcp", pricing: "/api/v1/pricing", mcp: "/mcp" }, 200);
+    // Assets serve the HTML landing page in production. This JSON is the
+    // Worker response when no asset handles "/".
+    return json(
+      {
+        name: PRODUCT.slug,
+        pricing: "/api/v1/pricing",
+        mcp: "/mcp",
+        openapi: "/openapi.json",
+        agentCard: "/.well-known/agent.json",
+      },
+      200,
+    );
   }
   return json({ error: { code: "not_found", message: "Not found" } }, 404);
 }
@@ -457,6 +477,7 @@ function json(body: unknown, status: number, extra?: Headers): Response {
   const headers = new Headers(extra);
   headers.set("content-type", "application/json; charset=utf-8");
   headers.set("cache-control", "no-store");
+  headers.set("link", DISCOVERY_LINK);
   for (const [key, value] of corsHeaders()) headers.set(key, value);
   return new Response(JSON.stringify(body), { status, headers });
 }
@@ -466,6 +487,6 @@ function corsHeaders(): Headers {
     "access-control-allow-origin": "*",
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "content-type, payment-signature, x-payment",
-    "access-control-expose-headers": "payment-required, payment-response",
+    "access-control-expose-headers": "payment-required, payment-response, link",
   });
 }
