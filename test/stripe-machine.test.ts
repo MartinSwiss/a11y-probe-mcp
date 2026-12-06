@@ -3,6 +3,7 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { createApp } from "../src/app";
 import { resetResourceServers } from "../src/payments/facilitator";
 import { sptAllowed, stripeSptChallenge, stripeSptVerifier, recordStripeUsdcPayment } from "../src/payments/stripe-machine";
+import type { InspectedDocument } from "../src/scan/scan";
 import { publicDns, scriptedFetch } from "./helpers";
 
 const PAY_TO = "0x2222222222222222222222222222222222222222";
@@ -108,9 +109,10 @@ describe("Stripe machine payments flag", () => {
     expect(response.headers.get("www-authenticate")).toBeNull();
   });
 
-  it("offers an SPT challenge only at the 0.50 USD minimum and does not scan when Stripe rejects it", async () => {
+  it("offers an SPT challenge only at the configured minimum and does not scan when Stripe rejects it", async () => {
     expect(sptAllowed(0.05)).toBe(false);
-    expect(sptAllowed(0.5)).toBe(true);
+    expect(sptAllowed(0.5)).toBe(false);
+    expect(sptAllowed(0.5, 0.5)).toBe(true);
     expect(sptAllowed(1)).toBe(true);
 
     let scanned = false;
@@ -143,21 +145,57 @@ describe("Stripe machine payments flag", () => {
       env,
     );
     expect(site.status).toBe(402);
-    const www = site.headers.get("www-authenticate") ?? "";
-    expect(www).toContain('method="stripe"');
-    expect(www).toContain('intent="charge"');
-    const encoded = /request="([^"]+)"/.exec(www)?.[1] ?? "";
-    const request = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as {
+    expect(site.headers.get("www-authenticate")).toBeNull();
+    expect(JSON.stringify(await site.json())).not.toContain("or by card");
+
+    const report = await call(
+      app,
+      new Request("https://a11y-probe.example/api/v1/report", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "",
+      }),
+      env,
+    );
+    expect(report.status).toBe(402);
+    const reportBody = (await report.json()) as { resource?: { description?: string } };
+    expect(reportBody.resource?.description).toContain("in USDC on Base or by card");
+    const www = report.headers.get("www-authenticate") ?? "";
+    expect(() => authParams(www)).not.toThrow();
+    const params = authParams(www);
+    expect(params.method).toBe("stripe");
+    expect(params.intent).toBe("charge");
+    expect(params.header).toBe("Payment-Authorization");
+    const request = JSON.parse(Buffer.from(params.request ?? "", "base64url").toString("utf8")) as {
       amount?: string;
       currency?: string;
       decimals?: number;
       methodDetails?: { networkId?: string; paymentMethodTypes?: string[] };
     };
-    expect(request.amount).toBe("50");
+    expect(request.amount).toBe("100");
     expect(request.currency).toBe("usd");
     expect(request.decimals).toBe(2);
     expect(request.methodDetails?.networkId).toBe("profile_test_example");
     expect(request.methodDetails?.paymentMethodTypes).toEqual(["card", "link"]);
+
+    const lowered = await call(
+      app,
+      new Request("https://a11y-probe.example/api/v1/scan/site", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "",
+      }),
+      makeEnv(facilitator.url, {
+        STRIPE_MACHINE_PAYMENTS: "true",
+        STRIPE_DEPOSIT_ADDRESS: DEPOSIT,
+        STRIPE_SECRET_KEY: "sk_test_example",
+        STRIPE_PROFILE_ID: "profile_test_example",
+        STRIPE_SPT_MINIMUM_USD: "0.50",
+      }),
+    );
+    const loweredParams = authParams(lowered.headers.get("www-authenticate") ?? "");
+    const loweredRequest = JSON.parse(Buffer.from(loweredParams.request ?? "", "base64url").toString("utf8")) as { amount?: string };
+    expect(loweredRequest.amount).toBe("50");
 
     const refused = await call(
       app,
@@ -165,7 +203,7 @@ describe("Stripe machine payments flag", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "payment-authorization": JSON.stringify({ spt: "spt_test_declined" }),
+          "payment-authorization": paymentCredential(www, "spt_test_declined"),
         },
         body: JSON.stringify({ start_url: "https://example.com/", authorized: true }),
       }),
@@ -173,6 +211,81 @@ describe("Stripe machine payments flag", () => {
     );
     expect(refused.status).toBe(402);
     expect(scanned).toBe(false);
+    expect(facilitator.calls.filter((path) => path === "/settle")).toEqual([]);
+  });
+
+  it("runs the report after a successful SPT charge and rejects a replay", async () => {
+    let scans = 0;
+    const stripeCalls: Array<{ body: string; key: string; version: string }> = [];
+    const app = createApp({
+      fetchImpl: scriptedFetch({
+        "https://example.com/robots.txt": { status: 404 },
+        "https://example.com/": { status: 200, body: "<html></html>", headers: { "content-type": "text/html" } },
+      }),
+      resolveAddresses: publicDns(),
+      now: () => new Date("2026-11-18T12:00:00.000Z"),
+      inspect: async (): Promise<InspectedDocument> => {
+        scans += 1;
+        return { raw: { violations: [], incomplete: [], passes: [], testEngine: { version: "test" } }, links: [] };
+      },
+      stripeFetch: async (_url, init) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        stripeCalls.push({
+          body: String(init?.body ?? ""),
+          key: headers["Idempotency-Key"] ?? "",
+          version: headers["Stripe-Version"] ?? "",
+        });
+        const replayed = stripeCalls.length > 1;
+        return new Response(JSON.stringify({ id: "pi_test_ok", status: "succeeded" }), {
+          status: 200,
+          headers: replayed ? { "idempotent-replayed": "true" } : {},
+        });
+      },
+    });
+    const env = makeEnv(facilitator.url, {
+      STRIPE_MACHINE_PAYMENTS: "true",
+      STRIPE_DEPOSIT_ADDRESS: DEPOSIT,
+      STRIPE_SECRET_KEY: "sk_test_example",
+      STRIPE_PROFILE_ID: "profile_test_example",
+    });
+    const challenge = await call(
+      app,
+      new Request("https://a11y-probe.example/api/v1/report", { method: "POST", body: "" }),
+      env,
+    );
+    const www = challenge.headers.get("www-authenticate") ?? "";
+    const params = authParams(www);
+    const paid = () =>
+      new Request("https://a11y-probe.example/api/v1/report", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "payment-authorization": paymentCredential(www, "spt_test_ok"),
+        },
+        body: JSON.stringify({ start_url: "https://example.com/", authorized: true, max_pages: 1 }),
+      });
+
+    const ok = await call(app, paid(), env);
+    expect(ok.status).toBe(200);
+    const payload = (await ok.json()) as { markdown?: string };
+    expect(payload.markdown).toContain("not legal advice, no compliance guarantee");
+    expect(scans).toBe(1);
+    const receipt = JSON.parse(Buffer.from(ok.headers.get("payment-receipt") ?? "", "base64url").toString("utf8")) as {
+      method?: string;
+      status?: string;
+      reference?: string;
+    };
+    expect(receipt).toMatchObject({ method: "stripe", status: "success", reference: "pi_test_ok" });
+    const decoded = decodeURIComponent(stripeCalls[0]?.body ?? "");
+    expect(decoded).toContain("payment_method_data[shared_payment_granted_token]=spt_test_ok");
+    expect(decoded).not.toMatch(/(^|&)payment_method=/);
+    expect(stripeCalls[0]?.version).toBe("2026-07-29.preview");
+    expect(stripeCalls[0]?.key).toBe(`mpp_${params.id}_spt_test_ok`);
+    expect(decoded).not.toContain("sk_test_example");
+
+    const replay = await call(app, paid(), env);
+    expect(replay.status).toBe(402);
+    expect(scans).toBe(1);
     expect(facilitator.calls.filter((path) => path === "/settle")).toEqual([]);
   });
 });
@@ -209,7 +322,88 @@ describe("Stripe HTTP calls", () => {
     expect(body).not.toContain("sk_test_example");
 
     const verifier = stripeSptVerifier("sk_test_example", async () => new Response("no", { status: 402 }));
-    const failed = await verifier.verify({ credential: "spt_test", amountCents: "50", resourceUrl: "https://a11y-probe.example/api/v1/report" });
+    const failed = await verifier.verify({
+      credential: "spt_test",
+      amountCents: "100",
+      resourceUrl: "https://a11y-probe.example/api/v1/report",
+      now: new Date("2026-11-18T12:00:00.000Z"),
+    });
     expect(failed.ok).toBe(false);
+
+    let calls = 0;
+    const echoing = stripeSptVerifier("sk_test_example", async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ id: "pi_test", status: "succeeded" }));
+    });
+    const credential = paymentCredential(challenge.header, "spt_test_ok");
+    const echoed = JSON.parse(Buffer.from(credential.replace(/^Payment /, ""), "base64url").toString("utf8")) as {
+      challenge: { id: string };
+    };
+    const last = echoed.challenge.id.slice(-1);
+    echoed.challenge.id = `${echoed.challenge.id.slice(0, -1)}${last === "A" ? "B" : "A"}`;
+    const tampered = await echoing.verify({
+      credential: `Payment ${Buffer.from(JSON.stringify(echoed)).toString("base64url")}`,
+      amountCents: "100",
+      resourceUrl: "https://a11y-probe.example/api/v1/report",
+      now: new Date("2026-11-18T12:00:00.000Z"),
+    });
+    expect(tampered.ok).toBe(false);
+    expect(calls).toBe(0);
   });
 });
+
+/** mppx Challenge.deserialize rejects auth-params that are not comma-separated. */
+function authParams(header: string): Record<string, string> {
+  if (!header.startsWith("Payment ")) throw new Error("Missing Payment scheme.");
+  const input = header.slice("Payment ".length);
+  const result: Record<string, string> = {};
+  let i = 0;
+  while (i < input.length) {
+    while (i < input.length && /[\s,]/.test(input[i] ?? "")) i += 1;
+    if (i >= input.length) break;
+    const keyStart = i;
+    while (i < input.length && /[A-Za-z0-9_-]/.test(input[i] ?? "")) i += 1;
+    const key = input.slice(keyStart, i).toLowerCase();
+    if (!key) throw new Error("Malformed auth-param.");
+    while (i < input.length && /\s/.test(input[i] ?? "")) i += 1;
+    if (input[i] !== "=") throw new Error("Malformed auth-param.");
+    i += 1;
+    while (i < input.length && /\s/.test(input[i] ?? "")) i += 1;
+    if (input[i] !== '"') throw new Error("Malformed auth-param.");
+    i += 1;
+    let value = "";
+    while (i < input.length) {
+      const char = input[i];
+      i += 1;
+      if (char === "\\") {
+        value += input[i] ?? "";
+        i += 1;
+        continue;
+      }
+      if (char === '"') break;
+      value += char ?? "";
+    }
+    while (i < input.length && /\s/.test(input[i] ?? "")) i += 1;
+    if (i < input.length && input[i] !== ",") throw new Error("Malformed auth-param.");
+    result[key] = value;
+  }
+  return result;
+}
+
+function paymentCredential(header: string, spt: string): string {
+  const params = authParams(header);
+  const wire = {
+    challenge: {
+      id: params.id,
+      realm: params.realm,
+      method: params.method,
+      intent: params.intent,
+      request: params.request,
+      expires: params.expires,
+      description: params.description,
+      header: params.header,
+    },
+    payload: { spt },
+  };
+  return `Payment ${Buffer.from(JSON.stringify(wire)).toString("base64url")}`;
+}

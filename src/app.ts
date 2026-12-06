@@ -12,7 +12,7 @@ import { PayToError, assertPayTo, payToAddress } from "./payments/facilitator";
 import { isInputFailure, preflight, readPaidRequest, statusFor, type InputFailure, type PaidRequest } from "./preflight";
 import { buildReport } from "./scan/report";
 import { scanPage, scanSite, type ScanDeps } from "./scan/scan";
-import { readSptCredential, type StripeSptVerifier } from "./payments/stripe-machine";
+import { paymentReceiptHeader, readSptCredential, readStripeSettings, sptAllowed, type StripeSptVerifier } from "./payments/stripe-machine";
 import { boundFetch, resolveWithDoh } from "./scan/ssrf";
 
 export interface AppOptions {
@@ -77,6 +77,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, options:
 
 async function handleHttp(request: Request, env: Env, options: AppOptions, tool: PaidRequest["tool"]): Promise<Response> {
   const token = request.headers.get("payment-signature") ?? request.headers.get("x-payment");
+  // An SPT credential counts as payment only while the flag is on, so the flag-off
+  // path stays the x402 flow. The challenge response itself never confirms one.
+  const sptCredential = readStripeSettings(env).enabled ? readSptCredential(request) : null;
   const body = await readJsonBody(request);
   const parsed = body.json ? readPaidRequest(tool, body.args) : inputFailure("JSON object body is required");
 
@@ -86,6 +89,7 @@ async function handleHttp(request: Request, env: Env, options: AppOptions, tool:
   // where a third-party URL is involved, before verify or settle.
   const unpaidProbe =
     !token &&
+    !sptCredential &&
     (!body.json ||
       (isInputFailure(parsed) && (parsed.code === "unauthorized" || tool === "check_contrast")));
   if (unpaidProbe) return paymentChallenge(request, env, options, tool, null);
@@ -98,11 +102,11 @@ async function handleHttp(request: Request, env: Env, options: AppOptions, tool:
   if (parsed.tool !== "check_contrast") {
     const ready = await preflight(parsed, deps, kvCapStore(env.CAPS), numberCap(env));
     if (!ready.ok) return json({ error: { code: ready.code, message: ready.message } }, ready.status);
-    if (!token) return paymentChallenge(request, env, options, tool, null);
+    if (!token && !sptCredential) return paymentChallenge(request, env, options, tool, null);
     return finishPaid(request, env, options, tool, token, deps, ready.domainHash, parsed);
   }
 
-  if (!token) return paymentChallenge(request, env, options, tool, null);
+  if (!token && !sptCredential) return paymentChallenge(request, env, options, tool, null);
   return finishPaid(request, env, options, tool, token, deps, await hashDomain("check_contrast"), parsed);
 
 }
@@ -112,7 +116,7 @@ async function finishPaid(
   env: Env,
   options: AppOptions,
   tool: PaidRequest["tool"],
-  token: string,
+  token: string | null,
   deps: ReturnType<typeof scanDependencies>,
   domainHash: string,
   parsed: PaidRequest,
@@ -120,10 +124,10 @@ async function finishPaid(
   const charged = await charge(env, {
     price: PRICES_USD[tool],
     resourceUrl: new URL(request.url).href,
-    description: descriptionFor(tool),
+    description: chargeDescription(env, tool),
     paymentToken: token,
     extensions: bazaarForHttp(new URL(request.url).pathname),
-    ...stripeChargeExtras(request, options),
+    ...stripeChargeExtras(request, env, options, true),
   });
   if (charged.state === "error") return json(charged.body, charged.status);
   if (charged.state === "challenge") return json(charged.body, charged.status, charged.headers);
@@ -145,17 +149,36 @@ async function finishPaid(
     domainHash,
   });
   const headers = new Headers({ "payment-response": btoa(JSON.stringify(settled.settlement)) });
+  if (settled.settlement.network === "stripe") {
+    headers.set(
+      "Payment-Receipt",
+      paymentReceiptHeader({
+        method: "stripe",
+        status: "success",
+        timestamp: now.toISOString(),
+        reference: settled.settlement.transaction,
+      }),
+    );
+  }
   const payload = "markdown" in outcome ? { markdown: outcome.markdown } : outcome.result;
   return json(payload, 200, headers);
 }
 
-function stripeChargeExtras(request: Request, options: AppOptions) {
+function stripeChargeExtras(request: Request, env: Env, options: AppOptions, verifySpt: boolean) {
+  const enabled = readStripeSettings(env).enabled;
   return {
-    sptCredential: readSptCredential(request),
+    ...(verifySpt && enabled ? { sptCredential: readSptCredential(request) } : {}),
     ...(options.stripeSptVerifier ? { sptVerifier: options.stripeSptVerifier } : {}),
     ...(options.stripeFetch ? { stripeFetch: options.stripeFetch } : {}),
     ...(options.now ? { now: options.now() } : {}),
   };
+}
+
+function chargeDescription(env: Env, tool: PaidRequest["tool"]): string {
+  const base = descriptionFor(tool);
+  const stripe = readStripeSettings(env);
+  const card = stripe.enabled && stripe.secretKey && stripe.profileId && sptAllowed(PRICES_USD[tool], stripe.sptMinimumUsd);
+  return card ? base.replaceAll("in USDC on Base", "in USDC on Base or by card") : base;
 }
 
 function inputFailure(message: string): InputFailure {
@@ -184,10 +207,10 @@ async function paymentChallenge(request: Request, env: Env, options: AppOptions,
   const charged = await charge(env, {
     price: PRICES_USD[tool],
     resourceUrl: new URL(request.url).href,
-    description: descriptionFor(tool),
+    description: chargeDescription(env, tool),
     paymentToken: token,
     extensions: bazaarForHttp(new URL(request.url).pathname),
-    ...stripeChargeExtras(request, options),
+    ...stripeChargeExtras(request, env, options, false),
   });
   if (charged.state === "error") return json(charged.body, charged.status);
   if (charged.state === "challenge") return json(charged.body, charged.status, charged.headers);

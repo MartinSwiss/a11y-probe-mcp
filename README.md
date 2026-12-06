@@ -104,7 +104,15 @@ npx wrangler secret put STRIPE_PROFILE_ID --env=""
 
 Repeat with `--env production` only when you mean to take live USDC and cards. Do not commit the values.
 
-When the flag is on, the 402 lists the existing CDP/Base option first and a second exact-scheme option paid to `STRIPE_DEPOSIT_ADDRESS`. After that option settles, the worker records a Stripe PaymentIntent in `transaction_verification` mode. Tools priced at 0.50 USD or more (`scan_site`, `report`) also send an MPP `WWW-Authenticate: Payment method="stripe"` challenge for a card Shared Payment Token. Cheaper tools do not. A failed SPT confirmation does not run the scan.
+When the flag is on, the 402 lists the existing CDP/Base option first and a second exact-scheme option paid to `STRIPE_DEPOSIT_ADDRESS`. After that option settles, the worker records a Stripe PaymentIntent in `transaction_verification` mode. That USDC recording uses `Stripe-Version: 2026-05-27.preview` and stays untested until Stripe enables the crypto preview on the account.
+
+Card Shared Payment Tokens are a separate option. Stripe's published card minimum is 0.50 USD. A Swiss CHF account rejects that amount (`amount_too_small`; the merchant-currency minimum is 50 Rappen). The worker therefore advertises a card only when the tool price is at least `STRIPE_SPT_MINIMUM_USD`, which defaults to 1.00 USD. With the default, only `report` offers a card. `scan_site` at 0.50 USD does not. Set the secret only to lower or raise that threshold for an account whose merchant-currency minimum is safely under the price:
+
+```sh
+printf '1.00' | npx wrangler secret put STRIPE_SPT_MINIMUM_USD --env=""
+```
+
+The card challenge is an MPP `WWW-Authenticate: Payment` header with comma-separated parameters (`method="stripe"`, `intent="charge"`). The 402 description for that tool says the price is payable in USDC on Base or by card. The client retries with `Payment-Authorization: Payment <credential>`, where the credential is `{ "challenge": { ... }, "payload": { "spt": "spt_..." } }` and the challenge id is the one from the 402. The worker checks that id, then creates a PaymentIntent with `payment_method_data[shared_payment_granted_token]` and `Stripe-Version: 2026-07-29.preview`. A successful charge runs the tool and returns `Payment-Receipt`. A declined charge, a challenge id that was not issued here, or a Stripe idempotent replay does not run the tool.
 
 ## Develop
 

@@ -129,7 +129,7 @@ export async function charge(
       "cache-control": "no-store",
       "payment-required": btoa(JSON.stringify(body)),
     });
-    if (stripe.enabled && stripe.secretKey && stripe.profileId && sptAllowed(input.price)) {
+    if (stripe.enabled && stripe.secretKey && stripe.profileId && sptAllowed(input.price, stripe.sptMinimumUsd)) {
       const spt = await stripeSptChallenge({
         secretKey: stripe.secretKey,
         profileId: stripe.profileId,
@@ -143,12 +143,13 @@ export async function charge(
     return { state: "challenge", status: 402, body, headers };
   };
 
-  if (!input.paymentToken && stripe.enabled && input.sptCredential && sptAllowed(input.price) && stripe.secretKey) {
+  if (!input.paymentToken && stripe.enabled && input.sptCredential && sptAllowed(input.price, stripe.sptMinimumUsd) && stripe.secretKey) {
     const verifier = input.sptVerifier ?? stripeSptVerifier(stripe.secretKey, input.stripeFetch);
     const verified = await verifier.verify({
       credential: input.sptCredential,
       amountCents: usdToCents(input.price),
       resourceUrl: input.resourceUrl,
+      now: input.now ?? new Date(),
     });
     if (!verified.ok) return challenge("INVALID_PAYMENT");
     return {

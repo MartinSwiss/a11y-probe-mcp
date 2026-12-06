@@ -12,14 +12,23 @@ import { payToAddress } from "./facilitator";
  * - https://mpp.dev/protocol/challenges
  * - https://mpp.dev/payment-methods/stripe
  */
-export const SPT_MINIMUM_USD = 0.5;
-const STRIPE_VERSION = "2026-05-27.preview";
+/**
+ * Default card-SPT threshold. Stripe's published card minimum is 0.50 USD, but a
+ * Swiss CHF account rejects that amount (`amount_too_small`, 50 Rappen). 1.00 USD
+ * stays above that merchant-currency minimum. Override with STRIPE_SPT_MINIMUM_USD.
+ */
+export const SPT_MINIMUM_USD = 1;
+/** x402 USDC recording. Left on the x402 guide's version; crypto preview access is still closed. */
+const STRIPE_USDC_VERSION = "2026-05-27.preview";
+/** SPT PaymentIntent version pinned by mppx (`src/stripe/internal/constants.ts`). */
+const STRIPE_SPT_VERSION = "2026-07-29.preview";
 
 export interface StripeSettings {
   enabled: boolean;
   secretKey?: string;
   depositAddress?: `0x${string}`;
   profileId?: string;
+  sptMinimumUsd: number;
 }
 
 type StripeBindings = {
@@ -27,6 +36,7 @@ type StripeBindings = {
   STRIPE_SECRET_KEY?: string;
   STRIPE_DEPOSIT_ADDRESS?: string;
   STRIPE_PROFILE_ID?: string;
+  STRIPE_SPT_MINIMUM_USD?: string;
 };
 
 export function readStripeSettings(env: Env): StripeSettings {
@@ -35,15 +45,23 @@ export function readStripeSettings(env: Env): StripeSettings {
   const deposit = extra.STRIPE_DEPOSIT_ADDRESS ? payToAddress(extra.STRIPE_DEPOSIT_ADDRESS) : undefined;
   return {
     enabled,
+    sptMinimumUsd: sptMinimumUsd(extra.STRIPE_SPT_MINIMUM_USD),
     ...(extra.STRIPE_SECRET_KEY ? { secretKey: extra.STRIPE_SECRET_KEY } : {}),
     ...(deposit ? { depositAddress: deposit } : {}),
     ...(extra.STRIPE_PROFILE_ID ? { profileId: extra.STRIPE_PROFILE_ID } : {}),
   };
 }
 
-/** Card SPTs are 0.50 USD minimum. Stablecoin x402 on Base is a separate rail. */
-export function sptAllowed(priceUsd: number): boolean {
-  return Math.round(priceUsd * 100) >= Math.round(SPT_MINIMUM_USD * 100);
+export function sptMinimumUsd(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return SPT_MINIMUM_USD;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) return SPT_MINIMUM_USD;
+  return value;
+}
+
+/** Card SPTs are offered only at or above the configured USD threshold. */
+export function sptAllowed(priceUsd: number, minimumUsd = SPT_MINIMUM_USD): boolean {
+  return Math.round(priceUsd * 100) >= Math.round(minimumUsd * 100);
 }
 
 export function usdToCents(priceUsd: number): string {
@@ -103,16 +121,20 @@ export async function stripeSptChallenge(input: {
     input.secretKey,
     [realm, method, intent, encodedRequest, expires, "", headerName, ""].join("|"),
   );
+  // Comma-separated auth-params. mppx Challenge.deserialize rejects spaces between params
+  // with "Malformed auth-param." Order matches Challenge.serialize.
   const header = [
     "Payment",
-    `id="${id}"`,
-    `realm="${realm}"`,
-    `method="${method}"`,
-    `intent="${intent}"`,
-    `request="${encodedRequest}"`,
-    `expires="${expires}"`,
-    `header="${headerName}"`,
-    `description="${input.description.replace(/"/g, "")}"`,
+    [
+      authParam("id", id),
+      authParam("realm", realm),
+      authParam("method", method),
+      authParam("intent", intent),
+      authParam("request", encodedRequest),
+      authParam("description", input.description),
+      authParam("expires", expires),
+      authParam("header", headerName),
+    ].join(", "),
   ].join(" ");
   return { header, id, request };
 }
@@ -131,24 +153,35 @@ export interface SptVerification {
 }
 
 export interface StripeSptVerifier {
-  verify(input: { credential: string; amountCents: string; resourceUrl: string }): Promise<SptVerification | { ok: false; reason: string }>;
+  verify(input: {
+    credential: string;
+    amountCents: string;
+    resourceUrl: string;
+    now: Date;
+  }): Promise<SptVerification | { ok: false; reason: string }>;
 }
 
 /**
- * Confirm an SPT by creating a PaymentIntent. The full MPP credential
- * envelope (challenge-id echo, receipt) is still TODO; this accepts the
- * documented payload `{ spt: "spt_..." }`.
+ * Confirm an SPT by creating a PaymentIntent.
+ *
+ * Stripe's seller docs pass the token as
+ * `payment_method_data[shared_payment_granted_token]`. `payment_method` is a
+ * PaymentMethod id, and a test-mode call with the SPT there returns
+ * `resource_missing`. mppx's raw fetch path sends a top-level
+ * `shared_payment_granted_token` field; this uses the documented parameter.
+ *
+ * https://docs.stripe.com/agentic-commerce/concepts/shared-payment-tokens
  */
 export function stripeSptVerifier(secretKey: string, fetchImpl: typeof fetch = fetch): StripeSptVerifier {
   return {
     async verify(input) {
-      const spt = sptId(input.credential);
-      if (!spt) return { ok: false, reason: "spt_credential_rejected" };
+      const parsed = await parseSptCredential(input.credential, secretKey, input);
+      if (!parsed.ok) return parsed;
       const body = new URLSearchParams({
         amount: input.amountCents,
         currency: "usd",
         confirm: "true",
-        payment_method: spt,
+        "payment_method_data[shared_payment_granted_token]": parsed.spt,
       });
       let response: Response;
       try {
@@ -157,23 +190,46 @@ export function stripeSptVerifier(secretKey: string, fetchImpl: typeof fetch = f
           headers: {
             authorization: `Bearer ${secretKey}`,
             "content-type": "application/x-www-form-urlencoded",
-            "stripe-version": STRIPE_VERSION,
-            "idempotency-key": spt,
+            "Stripe-Version": STRIPE_SPT_VERSION,
+            "Idempotency-Key": `mpp_${parsed.challengeId}_${parsed.spt}`,
           },
           body,
         });
       } catch {
         return { ok: false, reason: "stripe_verification_failed" };
       }
+      // https://docs.stripe.com/error-low-level#idempotency
+      // The same challenge and SPT return the original PaymentIntent. That is not a new payment.
+      if (response.headers.get("idempotent-replayed") === "true") {
+        await response.body?.cancel().catch(() => undefined);
+        return { ok: false, reason: "spt_replayed" };
+      }
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
         return { ok: false, reason: "stripe_verification_failed" };
       }
-      const payload = (await response.json()) as { id?: string };
-      if (!payload.id) return { ok: false, reason: "stripe_verification_failed" };
+      const payload = (await response.json()) as { id?: string; status?: string };
+      if (!payload.id || payload.status !== "succeeded") return { ok: false, reason: "stripe_verification_failed" };
       return { ok: true, paymentIntentId: payload.id };
     },
   };
+}
+
+/** MPP Payment-Receipt header value. https://github.com/wevm/mppx/blob/main/src/Receipt.ts */
+export function paymentReceiptHeader(receipt: {
+  method: "stripe";
+  status: "success";
+  timestamp: string;
+  reference: string;
+}): string {
+  return base64url(
+    JSON.stringify({
+      method: receipt.method,
+      reference: receipt.reference,
+      status: receipt.status,
+      timestamp: receipt.timestamp,
+    }),
+  );
 }
 
 /**
@@ -204,7 +260,7 @@ export async function recordStripeUsdcPayment(input: {
     headers: {
       authorization: `Bearer ${input.secretKey}`,
       "content-type": "application/x-www-form-urlencoded",
-      "stripe-version": STRIPE_VERSION,
+      "stripe-version": STRIPE_USDC_VERSION,
       "idempotency-key": input.transactionHash,
     },
     body,
@@ -217,17 +273,121 @@ export async function recordStripeUsdcPayment(input: {
   return payload.id ? { ok: true, id: payload.id } : { ok: false };
 }
 
-function sptId(credential: string): string | undefined {
-  const direct = credential.trim();
-  if (direct.startsWith("spt_")) return direct;
-  const decoded = decodeCredential(direct);
+interface EchoedChallenge {
+  id: string;
+  realm: string;
+  method: string;
+  intent: string;
+  request: string;
+  expires?: string;
+  digest?: string;
+  header?: string;
+  opaque?: string;
+}
+
+async function parseSptCredential(
+  credential: string,
+  secretKey: string,
+  expected: { amountCents: string; resourceUrl: string; now: Date },
+): Promise<{ ok: true; spt: string; challengeId: string } | { ok: false; reason: string }> {
+  const decoded = credentialJson(credential);
+  if (!decoded) return { ok: false, reason: "spt_credential_rejected" };
+  const payload = asRecord(decoded.payload);
+  const challenge = echoedChallenge(decoded.challenge);
+  const spt = payload && typeof payload.spt === "string" && payload.spt.startsWith("spt_") ? payload.spt : undefined;
+  if (!challenge || !spt) return { ok: false, reason: "spt_credential_rejected" };
+  if (challenge.method !== "stripe" || challenge.intent !== "charge") return { ok: false, reason: "spt_credential_rejected" };
+  if (!(await challengeIdMatches(secretKey, challenge))) return { ok: false, reason: "spt_credential_rejected" };
+
+  let realm: string;
+  try {
+    realm = new URL(expected.resourceUrl).host;
+  } catch {
+    return { ok: false, reason: "spt_credential_rejected" };
+  }
+  if (challenge.realm !== realm) return { ok: false, reason: "spt_credential_rejected" };
+  const expiresAt = Date.parse(challenge.expires ?? "");
+  if (!Number.isFinite(expiresAt) || expiresAt <= expected.now.getTime()) return { ok: false, reason: "spt_credential_rejected" };
+
+  const request = requestObject(challenge.request);
+  if (!request || request.amount !== expected.amountCents || request.currency !== "usd") {
+    return { ok: false, reason: "spt_credential_rejected" };
+  }
+  return { ok: true, spt, challengeId: challenge.id };
+}
+
+function credentialJson(value: string): { challenge?: unknown; payload?: unknown } | undefined {
+  const trimmed = value.trim().replace(/^payment\s+/i, "");
+  const decoded = decodeCredential(trimmed);
   if (!decoded) return undefined;
   try {
-    const payload = JSON.parse(decoded) as { spt?: unknown };
-    return typeof payload.spt === "string" && payload.spt.startsWith("spt_") ? payload.spt : undefined;
+    const parsed = JSON.parse(decoded) as { challenge?: unknown; payload?: unknown };
+    return parsed;
   } catch {
     return undefined;
   }
+}
+
+function echoedChallenge(value: unknown): EchoedChallenge | undefined {
+  const record = asRecord(value);
+  if (!record) return undefined;
+  const request = record.request;
+  if (typeof record.id !== "string" || typeof record.realm !== "string") return undefined;
+  if (typeof record.method !== "string" || typeof record.intent !== "string") return undefined;
+  if (typeof request !== "string" || request.length === 0) return undefined;
+  return {
+    id: record.id,
+    realm: record.realm,
+    method: record.method,
+    intent: record.intent,
+    request,
+    ...(typeof record.expires === "string" ? { expires: record.expires } : {}),
+    ...(typeof record.digest === "string" ? { digest: record.digest } : {}),
+    ...(typeof record.header === "string" ? { header: record.header } : {}),
+    ...(typeof record.opaque === "string" ? { opaque: record.opaque } : {}),
+  };
+}
+
+function requestObject(encoded: string): { amount?: unknown; currency?: unknown } | undefined {
+  const decoded = decodeCredential(encoded);
+  if (!decoded) return undefined;
+  try {
+    const parsed = JSON.parse(decoded) as { amount?: unknown; currency?: unknown };
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+async function challengeIdMatches(secretKey: string, challenge: EchoedChallenge): Promise<boolean> {
+  const values = [
+    challenge.realm,
+    challenge.method,
+    challenge.intent,
+    challenge.request,
+    challenge.expires ?? "",
+    challenge.digest ?? "",
+  ];
+  if (challenge.header !== undefined && !/^authorization$/i.test(challenge.header)) values.push(challenge.header);
+  values.push(challenge.opaque ?? "");
+  const expected = await hmacId(secretKey, values.join("|"));
+  return safeEqual(expected, challenge.id);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+function authParam(name: string, value: string): string {
+  return `${name}="${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+function safeEqual(left: string, right: string): boolean {
+  if (left.length !== right.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < left.length; i += 1) mismatch |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return mismatch === 0;
 }
 
 function decodeCredential(value: string): string | undefined {

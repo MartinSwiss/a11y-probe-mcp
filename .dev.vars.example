@@ -10,3 +10,5 @@ CDP_API_KEY_SECRET=
 # STRIPE_SECRET_KEY=
 # STRIPE_DEPOSIT_ADDRESS=
 # STRIPE_PROFILE_ID=
+# Optional. Defaults to 1.00. Card SPTs are offered only at or above this USD price.
+# STRIPE_SPT_MINIMUM_USD=1.00
