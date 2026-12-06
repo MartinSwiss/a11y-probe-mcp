@@ -75,6 +75,45 @@ A11Y_PROBE_URL=https://a11y.aiagentpay.cloud node --experimental-strip-types src
 
 `server.json` publishes the server as `io.github.MartinSwiss/a11y-probe-mcp`. The remote URL is `https://a11y.aiagentpay.cloud/mcp`. Do not publish before the Worker answers.
 
+## Stripe Machine Payments (optional, off by default)
+
+This is off unless `STRIPE_MACHINE_PAYMENTS` is the exact string `true`. While it is off, paid calls stay on the current x402 flow: the CDP facilitator, the existing `PAY_TO` address, and the same 402 body.
+
+Turning it on needs a Stripe account and machine payments access. Card payments through Shared Payment Tokens are available to US businesses. Stablecoin payments are available in US states except New York. Sellers outside the US request access by emailing machine-payments@stripe.com with their Stripe account ID. Use a Stripe test-mode key (`sk_test_...`) and a sandbox deposit address before any live key.
+
+Setup, test mode first:
+
+1. In the Stripe Dashboard, request the Stablecoins and Crypto payment method. Create a Stripe profile and note its `profile_` id (sandbox profiles use `profile_test_`).
+2. Create a Base deposit address off the request path. The Stripe API version in the x402 guide is `2026-05-27.preview`. The sandbox deposit-address example uses `2026-07-29.preview`.
+
+```sh
+curl https://api.stripe.com/v1/crypto/deposit_addresses \
+  -u "$STRIPE_SECRET_KEY:" \
+  -H "Stripe-Version: 2026-07-29.preview" \
+  -d network=base
+```
+
+3. Store the secrets. They are not in `wrangler.jsonc`.
+
+```sh
+printf 'true' | npx wrangler secret put STRIPE_MACHINE_PAYMENTS --env=""
+npx wrangler secret put STRIPE_SECRET_KEY --env=""
+npx wrangler secret put STRIPE_DEPOSIT_ADDRESS --env=""
+npx wrangler secret put STRIPE_PROFILE_ID --env=""
+```
+
+Repeat with `--env production` only when you mean to take live USDC and cards. Do not commit the values.
+
+When the flag is on, the 402 lists the existing CDP/Base option first and a second exact-scheme option paid to `STRIPE_DEPOSIT_ADDRESS`. After that option settles, the worker records a Stripe PaymentIntent in `transaction_verification` mode. That USDC recording uses `Stripe-Version: 2026-05-27.preview` and stays untested until Stripe enables the crypto preview on the account.
+
+Card Shared Payment Tokens are a separate option. Stripe's published card minimum is 0.50 USD. A Swiss CHF account rejects that amount (`amount_too_small`; the merchant-currency minimum is 50 Rappen). The worker therefore advertises a card only when the tool price is at least `STRIPE_SPT_MINIMUM_USD`, which defaults to 1.00 USD. With the default, only `report` offers a card. `scan_site` at 0.50 USD does not. Set the secret only to lower or raise that threshold for an account whose merchant-currency minimum is safely under the price:
+
+```sh
+printf '1.00' | npx wrangler secret put STRIPE_SPT_MINIMUM_USD --env=""
+```
+
+The card challenge is an MPP `WWW-Authenticate: Payment` header with comma-separated parameters (`method="stripe"`, `intent="charge"`). The 402 description for that tool says the price is payable in USDC on Base or by card. The client retries with `Payment-Authorization: Payment <credential>`, where the credential is `{ "challenge": { ... }, "payload": { "spt": "spt_..." } }` and the challenge id is the one from the 402. The worker checks that id, then creates a PaymentIntent with `payment_method_data[shared_payment_granted_token]` and `Stripe-Version: 2026-07-29.preview`. A successful charge runs the tool and returns `Payment-Receipt`. A declined charge, a challenge id that was not issued here, or a Stripe idempotent replay does not run the tool.
+
 ## Develop
 
 ```sh
