@@ -41,9 +41,16 @@ interface SchemaNode {
   maximum?: number;
 }
 
+interface PaymentInfo {
+  price: { mode: string; currency: string; amount: string };
+  protocols: Array<{ x402?: Record<string, unknown> }>;
+}
+
 interface Operation {
   description?: string;
   "x-pricing"?: { price: number; currency: string };
+  "x-payment-info"?: PaymentInfo;
+  security?: unknown[];
   parameters?: Array<{ $ref?: string }>;
   requestBody?: { content: { "application/json": { example?: unknown } } };
   responses: Record<string, { headers?: Record<string, unknown> }>;
@@ -51,7 +58,7 @@ interface Operation {
 
 interface OpenApiDoc {
   openapi: string;
-  info: { description: string; version: string };
+  info: { description: string; version: string; "x-guidance"?: string; contact?: { email?: string } };
   servers: Array<{ url: string }>;
   paths: Record<string, Record<string, Operation>>;
   components: {
@@ -158,8 +165,40 @@ describe("discovery documents", () => {
       }
     }
 
+    expect(spec.info["x-guidance"]).toContain("GET /api/v1/pricing is free");
+    expect(spec.info["x-guidance"]).toContain("payment-signature");
+    expect(spec.info["x-guidance"]).toContain("402");
+    expect(spec.info["x-guidance"]).toContain("/mcp");
+    for (const route of PRICED) {
+      if (PRICES_USD[route.tool] === 0) continue;
+      expect(spec.info["x-guidance"]).toContain(route.path);
+      expect(spec.info["x-guidance"]).toContain(PRICES_USD[route.tool].toFixed(2));
+    }
+    expect(spec.info.contact?.email).toBe("kontakt@aiagentpay.cloud");
+
     expect(spec.paths["/openapi.json"]?.get?.["x-pricing"]).toEqual({ price: 0, currency: "USD" });
     expect(spec.paths["/.well-known/agent.json"]?.get?.["x-pricing"]).toEqual({ price: 0, currency: "USD" });
+
+    for (const route of PRICED) {
+      const operation = spec.paths[route.path]?.[route.method];
+      if (PRICES_USD[route.tool] === 0) {
+        expect(operation?.security).toEqual([]);
+        expect(operation?.["x-payment-info"]).toBeUndefined();
+        continue;
+      }
+      expect(operation?.["x-payment-info"]).toEqual({
+        price: { mode: "fixed", currency: "USD", amount: PRICES_USD[route.tool].toFixed(6) },
+        protocols: [{ x402: {} }],
+      });
+      expect(Number(operation?.["x-payment-info"]?.price.amount)).toBe(PRICES_USD[route.tool]);
+      expect(operation?.responses["402"]).toBeTruthy();
+      expect(operation?.security).toBeUndefined();
+    }
+    for (const path of ["/openapi.json", "/.well-known/openapi.json", "/.well-known/agent.json", "/.well-known/agent-card.json"]) {
+      const operation = spec.paths[path]?.get;
+      expect(operation?.security, path).toEqual([]);
+      expect(operation?.["x-payment-info"], path).toBeUndefined();
+    }
     expect(spec.components.parameters.PaymentSignature?.name).toBe("payment-signature");
     expect(spec.components.parameters.XPayment?.name).toBe("x-payment");
     expect(spec.components.headers.PaymentRequired?.description).toContain("base64");

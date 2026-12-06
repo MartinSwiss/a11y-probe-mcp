@@ -54,14 +54,49 @@ function usd(amount: number): string {
   return amount === 0 ? "0 USD" : `${amount.toFixed(2)} USD`;
 }
 
-function priced(tool: PaidToolName, operation: Schema): Schema {
+/**
+ * Decimal USD string for x402scan. The discovery spec example uses six
+ * fractional digits ("0.010000"). This is not the atomic token amount.
+ */
+function decimalUsd(amount: number): string {
+  return amount.toFixed(6);
+}
+
+/** Shape from https://www.x402scan.com/discovery/spec.md */
+function paymentInfo(amount: number): Schema {
   return {
-    ...operation,
-    "x-pricing": { price: PRICES_USD[tool], currency: "USD" },
+    price: { mode: "fixed", currency: "USD", amount: decimalUsd(amount) },
+    protocols: [{ x402: {} }],
   };
 }
 
-const free = { "x-pricing": { price: 0, currency: "USD" } };
+function priced(tool: PaidToolName, operation: Schema): Schema {
+  const amount = PRICES_USD[tool];
+  return {
+    ...operation,
+    "x-pricing": { price: amount, currency: "USD" },
+    "x-payment-info": paymentInfo(amount),
+  };
+}
+
+/** Empty security tells x402scan this operation is public, so it does not probe for 402. */
+const free = { "x-pricing": { price: 0, currency: "USD" }, security: [] as unknown[] };
+
+/** Already published on the imprint, terms, and privacy notice. */
+const CONTACT_EMAIL = "kontakt@aiagentpay.cloud";
+
+function discoveryGuidance(): string {
+  return (
+    `GET /api/v1/pricing is free and lists prices and limits. ` +
+    `POST /api/v1/check/contrast (${usd(PRICES_USD.check_contrast)}) checks up to 50 color pairs and fetches no page. ` +
+    `POST /api/v1/check/links-meta (${usd(PRICES_USD.check_links_meta)}) checks links and meta tags on one public page. ` +
+    `POST /api/v1/scan/page (${usd(PRICES_USD.scan_page)}) audits one public page. ` +
+    `POST /api/v1/scan/site (${usd(PRICES_USD.scan_site)}) audits up to 10 same-origin pages. ` +
+    `POST /api/v1/report (${usd(PRICES_USD.report)}) returns a Markdown report. ` +
+    `A paid route with no payment-signature returns 402. The payment-required header is the base64 x402 PaymentRequired challenge. ` +
+    `Retry with payment-signature or x-payment. Settlement runs after the check succeeds. The same tools are at /mcp.`
+  );
+}
 
 const levelProperties = {
   normal: { type: "boolean" },
@@ -603,12 +638,15 @@ export function buildOpenApiDocument(input: { origin: string; network: string })
     info: {
       title: PRODUCT.name,
       version: PRODUCT.version,
+      "x-guidance": discoveryGuidance(),
+      contact: { email: CONTACT_EMAIL },
       description:
         `Automated WCAG scans for AI agents. Paid routes settle with x402 USDC on ${chain} (${input.network}) after the check succeeds. ` +
         `${COVERAGE_NOTE} A report is a template: not legal advice, no compliance guarantee. ` +
         `The MCP endpoint is /mcp (Streamable HTTP) and is not an operation in this document. ` +
         `JSON responses include a Link header: rel="service-desc" for ${OPENAPI_PATH} and rel="describedby" for ${AGENT_CARD_PATH}. ` +
         `They also send access-control-allow-origin: * and allow the payment-signature and x-payment request headers. ` +
+        `Paid operations declare x-payment-info (fixed USD from the pricing config, protocol x402) and a 402 response. Free operations set security to an empty array. ` +
         `Each operation has x-pricing with a USD price from the pricing config. ` +
         `Request headers payment-signature and x-payment carry a base64 or base64url x402 payment payload. ` +
         `A 402 body is PaymentRequired, and the payment-required response header is the standard base64 of that JSON. ` +
@@ -621,7 +659,8 @@ export function buildOpenApiDocument(input: { origin: string; network: string })
     servers: [{ url: input.origin }],
     paths: {
       "/api/v1/pricing": {
-        get: priced("get_pricing", {
+        get: {
+          ...free,
           operationId: "getPricing",
           summary: "Prices, limits, and legal links",
           description: `Free. Price ${usd(PRICES_USD.get_pricing)}. Returns the pricing config, including ${COVERAGE_NOTE} No payment header is required.`,
@@ -632,7 +671,7 @@ export function buildOpenApiDocument(input: { origin: string; network: string })
             },
             "503": errorResponse("payee. PAY_TO is not a valid address."),
           },
-        }),
+        },
       },
       "/api/v1/check/contrast": {
         post: paidOperation({
