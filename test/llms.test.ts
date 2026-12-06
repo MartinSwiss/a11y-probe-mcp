@@ -17,7 +17,12 @@ describe("llms.txt", () => {
     expect(text.startsWith("# A11y Probe\n")).toBe(true);
     expect(text).toContain("> Automated WCAG accessibility scans for AI agents, paid per call with x402 USDC on Base mainnet.");
     expect(text).toContain("## Tools");
+    expect(text).toContain("## Discovery");
     expect(text).toContain("## Repository");
+    expect(text).toContain("https://a11y.aiagentpay.cloud/openapi.json");
+    expect(text).toContain("https://a11y.aiagentpay.cloud/.well-known/openapi.json");
+    expect(text).toContain("https://a11y.aiagentpay.cloud/.well-known/agent.json");
+    expect(text).toContain("https://a11y.aiagentpay.cloud/.well-known/agent-card.json");
     expect(text).toContain("https://a11y.aiagentpay.cloud/mcp");
     expect(text).toContain("https://a11y.aiagentpay.cloud/api/v1/");
     expect(text).toContain("https://github.com/MartinSwiss/a11y-probe-mcp");

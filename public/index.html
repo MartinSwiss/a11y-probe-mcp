@@ -6,6 +6,8 @@
     <title>A11y Probe — paid WCAG scans for agents</title>
     <meta name="description" content="Automated WCAG scans for AI agents, paid per call with x402 USDC on Base. Automated checks find roughly 57% of WCAG issues.">
     <link rel="stylesheet" href="/styles.css">
+    <link rel="service-desc" href="/openapi.json" type="application/json">
+    <link rel="describedby" href="/.well-known/agent.json" type="application/json">
   </head>
   <body>
     <a class="skip" href="#content">Skip to content</a>
@@ -18,6 +20,8 @@
           <li><a href="#pricing">Pricing</a></li>
           <li><a href="#pay">How to pay</a></li>
           <li><a href="#limits">Limits</a></li>
+          <li><a href="/openapi.json">OpenAPI</a></li>
+          <li><a href="/.well-known/agent.json">Agent card</a></li>
           <li><a href="/legal/terms">Terms</a></li>
           <li><a href="/legal/privacy">Privacy</a></li>
         </ul>
@@ -28,6 +32,7 @@
         <h2>What you get</h2>
         <p>Each scan lists rule ids, impact, WCAG tags, a short help link, up to three selectors, and an HTML snippet cut at 200 characters. Automated checks find roughly 57% of WCAG issues. A report is a template, not a lawyer, and it is not a compliance guarantee.</p>
         <p>The MCP endpoint is <a href="https://a11y.aiagentpay.cloud/mcp"><code>https://a11y.aiagentpay.cloud/mcp</code></a> (Streamable HTTP). The same calls are under <code>/api/v1</code>.</p>
+        <p>Machine-readable descriptions: <a href="/openapi.json">OpenAPI</a> (also <a href="/.well-known/openapi.json"><code>/.well-known/openapi.json</code></a>) and the <a href="/.well-known/agent.json">A2A agent card</a> (also <a href="/.well-known/agent-card.json"><code>/.well-known/agent-card.json</code></a>).</p>
       </section>
 
       <section id="pricing">
