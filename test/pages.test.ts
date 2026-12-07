@@ -24,6 +24,7 @@ describe("public pages", () => {
     expect(html).toContain('rel="describedby" href="/.well-known/agent.json"');
     expect(html).toContain('href="/.well-known/openapi.json"');
     expect(html).toContain('href="/.well-known/agent-card.json"');
+    expect(html).toContain('href="https://glama.ai/mcp/connectors/io.github.MartinSwiss/a11y-probe-mcp"');
     expect(html).toContain('lang="en"');
     expect(html.toLowerCase()).not.toContain("axe");
   });
