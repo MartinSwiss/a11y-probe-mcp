@@ -25,13 +25,14 @@
           <li>SHA-256 hash of the target domain, not the URL and not the page.</li>
           <li>Client IP address, only as a rate-limit key. It is not written to the payment log.</li>
         </ul>
+        <p>Technical request metadata such as the User-Agent string is logged with payment records to operate and secure the service and to understand traffic sources; retention follows Cloudflare Workers Logs, about 7 days.</p>
         <p>Page content and scan results are not stored. They exist only in memory while the call runs, then they are returned to the caller.</p>
         <h2>Why</h2>
         <p>The data is used to run the scan the caller asked for, to settle the x402 payment, and to enforce the published rate and daily caps. The legal bases are performance of the contract and the controller's legitimate interest in keeping the free tier within its limits (nDSG).</p>
         <h2>Processors abroad</h2>
         <p>The service runs on Cloudflare, Inc. (United States): the Worker, Browser Run, the rate limiter, the counter store, and Workers Logs. Payments are verified and settled by Coinbase, through the Coinbase Developer Platform facilitator (United States). Both are processors acting abroad. Disclosure abroad follows the nDSG. The controller does not sell this data and does not use it to train a model.</p>
         <h2>Retention</h2>
-        <p>Daily counters expire after 48 hours. Log retention follows the Cloudflare account's Workers Logs setting, which the owner configures. Payment records on Base are on a public ledger and are not controlled by this service.</p>
+        <p>Daily counters expire after 48 hours. Log retention follows Cloudflare Workers Logs, about 7 days. Payment records on Base are on a public ledger and are not controlled by this service.</p>
         <h2>Your rights</h2>
         <p>Under the nDSG you can ask for access, correction, or deletion, and you can contact the Federal Data Protection and Information Commissioner. Requests go to <a href="mailto:kontakt@aiagentpay.cloud">kontakt@aiagentpay.cloud</a>. A wallet address on its own may not be enough to identify a person; the controller will say so when that is the case.</p>
         <h2>No legal decision</h2>

@@ -6,7 +6,7 @@ import { LIMITS, getPricing, PRICES_USD, PRODUCT, userAgent } from "./config";
 import { DISCOVERY_LINK } from "./discovery";
 import { hashDomain } from "./domain";
 import { commitPages, clientKey, kvCapStore, bindingLimiter } from "./limits";
-import { logPayment } from "./log";
+import { callerUserAgent, logPayment } from "./log";
 import { createMcpServer } from "./mcp";
 import { buildOpenApiDocument } from "./openapi";
 import { bazaarForHttp, bazaarForTool, contrastDescription, linksDescription, pageDescription, reportDescription, siteDescription } from "./payments/bazaar";
@@ -167,6 +167,7 @@ async function finishPaid(
     tx: settled.settlement.transaction,
     payer: settled.settlement.payer,
     domainHash,
+    ua: callerUserAgent(request),
   });
   const headers = new Headers({ "payment-response": btoa(JSON.stringify(settled.settlement)) });
   if (settled.settlement.network === "stripe") {
@@ -285,12 +286,13 @@ async function handleMcp(request: Request, env: Env, ctx: ExecutionContext, opti
     pages,
     env,
     now: options.now?.() ?? new Date(),
+    ua: callerUserAgent(request),
   });
 }
 
 async function finishMcp(
   response: Response,
-  context: { tool: string; domainHash: string; pages: number; env: Env; now: Date },
+  context: { tool: string; domainHash: string; pages: number; env: Env; now: Date; ua: string | null },
 ): Promise<Response> {
   const type = response.headers.get("content-type") ?? "";
   const text = await response.text();
@@ -320,7 +322,7 @@ async function finishMcp(
 
 async function decorateToolResult(
   body: unknown,
-  context: { tool: string; domainHash: string; pages: number; env: Env; now: Date },
+  context: { tool: string; domainHash: string; pages: number; env: Env; now: Date; ua: string | null },
 ): Promise<boolean> {
   const record = body as {
     result?: { _meta?: Record<string, unknown>; content?: Array<{ text?: string }>; isError?: boolean };
@@ -343,6 +345,7 @@ async function decorateToolResult(
       tx: receipt.transaction,
       payer: receipt.payer ?? "",
       domainHash: context.domainHash,
+      ua: context.ua,
     });
   }
   return true;
