@@ -18,6 +18,7 @@ describe("public pages", () => {
     expect(html).toContain("402");
     expect(html).toContain("PAYMENT-SIGNATURE");
     expect(html).toContain("10 paid calls");
+    expect(html).toContain("User-Agent");
     expect(html).toContain("50 pages");
     expect(html).toContain("https://a11y.aiagentpay.cloud/mcp");
     expect(html).toContain('rel="service-desc" href="/openapi.json"');
@@ -58,6 +59,10 @@ describe("public pages", () => {
     expect(privacy).toContain("kontakt@aiagentpay.cloud");
     expect(privacy).toContain("Draft / Entwurf");
     expect(privacy).toContain("Page content");
+    expect(privacy).toContain("User-Agent");
+    expect(privacy).toContain("traffic sources");
+    expect(privacy).toContain("about 7 days");
+    expect(privacy).not.toContain("cf-connecting-ip");
   });
 
   it("names Martin Ma on the imprint and keeps the draft notice", () => {

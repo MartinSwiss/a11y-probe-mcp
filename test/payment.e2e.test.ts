@@ -206,7 +206,7 @@ describe("x402 payments", () => {
     const required = (await first.json()) as PaymentRequired;
     const { client } = await paymentClient();
     const payload = await client.createPaymentPayload(required);
-    const paid = await call(app, scanRequest(payload), env);
+    const paid = await call(app, scanRequest(payload, "x402-router/1.0"), env);
     expect(paid.status).toBe(200);
     const settled = facilitator.calls.find((entry) => entry.path === "/settle");
     expect(settled?.body?.paymentPayload?.resource?.url).toContain("/api/v1/scan/page");
@@ -223,8 +223,10 @@ describe("x402 payments", () => {
       tx: "0xtesthash",
       payer: PAYER,
       domainHash: await hashDomain("example.com"),
+      ua: "x402-router/1.0",
     });
     expect(JSON.stringify(entry)).not.toContain("example.com");
+    expect(JSON.stringify(entry)).not.toContain("203.0.113.9");
 
     const timed = createApp({
       fetchImpl: pageFetch(),
@@ -495,11 +497,12 @@ describe("x402 payments", () => {
   });
 });
 
-function scanRequest(payload?: PaymentPayload): Request {
+function scanRequest(payload?: PaymentPayload, userAgent?: string): Request {
   const headers = new Headers({
     "content-type": "application/json",
     "cf-connecting-ip": "203.0.113.9",
   });
+  if (userAgent !== undefined) headers.set("user-agent", userAgent);
   if (payload) headers.set("payment-signature", btoa(JSON.stringify(payload)));
   return new Request("https://a11y-probe.example/api/v1/scan/page", {
     method: "POST",
