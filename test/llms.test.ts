@@ -45,15 +45,22 @@ describe("llms.txt", () => {
 });
 
 describe("tool descriptions", () => {
-  it("starts with the terms a caller would search for", () => {
+  it("says what the endpoint does and when to call it, within 500 characters", () => {
     expect(pricingDescription().startsWith("Pricing for WCAG accessibility scans.")).toBe(true);
-    expect(pageDescription().startsWith("WCAG 2.2 accessibility audit of one public web page.")).toBe(true);
-    expect(siteDescription().startsWith("WCAG 2.2 accessibility audit of up to 10 same-origin pages")).toBe(true);
-    expect(reportDescription().startsWith("WCAG accessibility report in Markdown")).toBe(true);
-    expect(contrastDescription().startsWith("Color contrast check (WCAG 2.2 AA/AAA)")).toBe(true);
-    expect(linksDescription().startsWith("Broken links and meta tag check")).toBe(true);
-    for (const text of [pricingDescription(), pageDescription(), siteDescription(), reportDescription(), contrastDescription(), linksDescription()]) {
+    expect(pageDescription().startsWith("Run an accessibility (a11y) audit of one public web page before")).toBe(true);
+    expect(siteDescription().startsWith("Run an accessibility (a11y) audit of up to 10 pages on one site before")).toBe(true);
+    expect(reportDescription().startsWith("Write an accessibility (a11y) report in Markdown before")).toBe(true);
+    expect(contrastDescription().startsWith("Check accessibility color contrast against WCAG 2.2 before")).toBe(true);
+    expect(linksDescription().startsWith("Check accessibility and SEO metadata on one public page before")).toBe(true);
+    const paid = [pageDescription(), siteDescription(), reportDescription(), contrastDescription(), linksDescription()];
+    for (const text of [pricingDescription(), ...paid]) {
       expect(text.length).toBeLessThanOrEqual(500);
+      expect(text).not.toContain("authorized is true");
+      expect(text).not.toContain("settled after");
+    }
+    for (const text of paid) {
+      expect(text).toContain("in USDC on Base");
+      expect(text.replaceAll("in USDC on Base", "in USDC on Base or by card").length).toBeLessThanOrEqual(500);
     }
   });
 });

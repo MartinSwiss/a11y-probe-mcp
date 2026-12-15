@@ -6,6 +6,12 @@ function page(path: string): string {
 }
 
 describe("public pages", () => {
+  it("ships a small PNG icon for the bazaar listing", () => {
+    const icon = readFileSync(new URL("../public/icon.png", import.meta.url));
+    expect(icon.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    expect(icon.length).toBeLessThan(8_192);
+  });
+
   it("states the prices, the payment flow, and the limits", () => {
     const html = page("index.html");
     expect(html).toContain("0.01");

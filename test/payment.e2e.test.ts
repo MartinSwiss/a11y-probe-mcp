@@ -179,6 +179,12 @@ describe("x402 payments", () => {
     const body = (await response.json()) as PaymentRequired & { extensions?: { bazaar?: { info?: { input?: { type?: string } } } } };
     expect(body.accepts?.length).toBeGreaterThan(0);
     expect(body.accepts?.[0]?.network).toBe("eip155:84532");
+    expect(body.resource.serviceName).toBe("A11y Probe");
+    expect(body.resource.tags).toEqual(["accessibility", "wcag", "a11y", "audit", "axe-core"]);
+    expect(body.resource.iconUrl).toBe("https://a11y-probe.example/icon.png");
+    expect(body.resource.description?.length).toBeLessThanOrEqual(500);
+    expect(body.resource.description).not.toContain("authorized is true");
+    expect(body.resource.description).not.toContain("settled after");
     expect(body.extensions?.bazaar?.info?.input?.type).toBe("http");
     const input = body.extensions?.bazaar?.info?.input as { method?: string; body?: { authorized?: boolean } };
     expect(input.method).toBe("POST");
