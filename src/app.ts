@@ -9,7 +9,7 @@ import { commitPages, clientKey, kvCapStore, bindingLimiter } from "./limits";
 import { callerUserAgent, logPayment } from "./log";
 import { createMcpServer } from "./mcp";
 import { buildOpenApiDocument } from "./openapi";
-import { bazaarForHttp, bazaarForTool, contrastDescription, linksDescription, pageDescription, reportDescription, siteDescription } from "./payments/bazaar";
+import { bazaarForHttp, bazaarForTool, contrastDescription, linksDescription, pageDescription, reportDescription, resourceListing, siteDescription } from "./payments/bazaar";
 import { charge } from "./payments/gate";
 import { PayToError, assertPayTo, payToAddress } from "./payments/facilitator";
 import { isInputFailure, preflight, readPaidRequest, statusFor, type InputFailure, type PaidRequest } from "./preflight";
@@ -147,6 +147,7 @@ async function finishPaid(
     description: chargeDescription(env, tool),
     paymentToken: token,
     extensions: bazaarForHttp(new URL(request.url).pathname),
+    ...resourceListing(new URL(request.url).href, tool),
     ...stripeChargeExtras(request, env, options, true),
   });
   if (charged.state === "error") return json(charged.body, charged.status);
@@ -231,6 +232,7 @@ async function paymentChallenge(request: Request, env: Env, options: AppOptions,
     description: chargeDescription(env, tool),
     paymentToken: token,
     extensions: bazaarForHttp(new URL(request.url).pathname),
+    ...resourceListing(new URL(request.url).href, tool),
     ...stripeChargeExtras(request, env, options, false),
   });
   if (charged.state === "error") return json(charged.body, charged.status);

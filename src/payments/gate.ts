@@ -1,4 +1,4 @@
-import type { PaymentPayload, PaymentRequired, PaymentRequirements } from "@x402/core/types";
+import type { PaymentPayload, PaymentRequired, PaymentRequirements, ResourceInfo } from "@x402/core/types";
 import { decodeBase64 } from "../limits";
 import { payToAddress, resourceServerFor } from "./facilitator";
 import {
@@ -39,6 +39,9 @@ export async function charge(
     description: string;
     paymentToken: string | null;
     extensions: Record<string, unknown>;
+    serviceName?: string;
+    tags?: string[];
+    iconUrl?: string;
     sptCredential?: string | null;
     sptVerifier?: StripeSptVerifier;
     stripeFetch?: typeof fetch;
@@ -94,10 +97,13 @@ export async function charge(
     }
   }
 
-  const resource = {
+  const resource: ResourceInfo = {
     url: input.resourceUrl,
     description: input.description,
     mimeType: "application/json",
+    ...(input.serviceName ? { serviceName: input.serviceName } : {}),
+    ...(input.tags ? { tags: input.tags } : {}),
+    ...(input.iconUrl ? { iconUrl: input.iconUrl } : {}),
   };
   const transport = {
     method: "POST",

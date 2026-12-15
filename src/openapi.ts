@@ -405,9 +405,21 @@ const resourceProperties: Schema = {
   url: { type: "string", description: "URL of the route that required payment." },
   description: { type: "string" },
   mimeType: { type: "string", description: "This server sets application/json." },
-  serviceName: { type: "string" },
-  tags: { type: "array", items: { type: "string" } },
-  iconUrl: { type: "string" },
+  serviceName: {
+    type: "string",
+    maxLength: 32,
+    description: "Human-readable service name. This server sets A11y Probe.",
+  },
+  tags: {
+    type: "array",
+    maxItems: 5,
+    items: { type: "string", maxLength: 32 },
+    description: "Up to five topical tags for this route.",
+  },
+  iconUrl: {
+    type: "string",
+    description: "Absolute URL of /icon.png on this host. Omitted for an IP address or a blocked hostname such as localhost.",
+  },
 };
 
 const requirementProperties: Schema = {
@@ -428,7 +440,7 @@ const paymentRequiredProperties: Schema = {
   },
   resource: {
     type: "object",
-    description: "This server sets url, description, and mimeType.",
+    description: "This server sets url, description, mimeType, serviceName, and tags. iconUrl points at /icon.png on this host, except for an IP address or a blocked hostname.",
     properties: resourceProperties,
     required: ["url"],
   },
